@@ -1,0 +1,328 @@
+---
+title: "STA 631 Statistical Modeling Portfolio"
+author: "Sudha Sura"
+date: "`r Sys.Date()`"
+output:
+  html_document: default
+  word_document: default
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(tidymodels)
+library(tidyverse)
+library(nnet)
+library(MASS)
+library(glmnet)
+library(discrim)
+
+set.seed(123)
+```
+
+## Objective 1: Multiple Linear Regression
+
+Predicting house prices using both numeric and categorical variables.
+
+```{r mlr-data}
+house_data <- tibble(
+  price = rnorm(200, 200000, 50000),
+  square_feet = rnorm(200, 2000, 500),
+  num_bedrooms = sample(2:5, 200, replace = TRUE),
+  neighborhood = sample(c("Downtown", "Suburbs", "Rural"), 200, replace = TRUE),
+  house_age = runif(200, 0, 30)
+)
+
+house_split <- initial_split(house_data, prop = 0.75)
+house_train <- training(house_split)
+house_test <- testing(house_split)
+```
+
+```{r mlr-model}
+house_recipe <- recipe(price ~ ., data = house_train) %>%
+  step_dummy(neighborhood) %>%
+  step_normalize(all_numeric_predictors())
+
+house_model <- linear_reg() %>%
+  set_engine("lm")
+
+house_workflow <- workflow() %>%
+  add_recipe(house_recipe) %>%
+  add_model(house_model)
+
+# Cross-validation
+house_cv <- vfold_cv(house_train, v = 5)
+house_cv_results <- house_workflow %>%
+  fit_resamples(house_cv)
+
+collect_metrics(house_cv_results)
+
+house_fit <- house_workflow %>% fit(house_train)
+house_predictions <- predict(house_fit, house_test) %>%
+  bind_cols(house_test)
+
+house_predictions %>%
+  metrics(truth = price, estimate = .pred)
+```
+
+```{r mlr-plot, fig.width=6, fig.height=4}
+# Visualize predictions
+ggplot(house_predictions, aes(x = price, y = .pred)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "red") +
+  labs(title = "Predicted vs Actual House Prices",
+       x = "Actual Price",
+       y = "Predicted Price") +
+  theme_minimal()
+```
+
+---
+
+## Objective 2: Multinomial Logistic Regression
+
+Classifying students into three performance categories.
+
+```{r multinom-data}
+student_data <- tibble(
+  study_hours = rnorm(300, 10, 3),
+  attendance_rate = runif(300, 60, 100),
+  prev_grade = rnorm(300, 75, 15),
+  performance = factor(sample(c("Low", "Medium", "High"), 300, replace = TRUE))
+)
+
+student_split <- initial_split(student_data, prop = 0.75, strata = performance)
+student_train <- training(student_split)
+student_test <- testing(student_split)
+```
+
+```{r multinom-model}
+# Build classification model
+student_recipe <- recipe(performance ~ ., data = student_train) %>%
+  step_normalize(all_numeric_predictors())
+
+student_model <- multinom_reg() %>%
+  set_engine("nnet")
+
+student_workflow <- workflow() %>%
+  add_recipe(student_recipe) %>%
+  add_model(student_model)
+
+# Cross-validation
+student_cv <- vfold_cv(student_train, v = 5, strata = performance)
+student_cv_results <- student_workflow %>%
+  fit_resamples(student_cv)
+
+collect_metrics(student_cv_results)
+
+student_fit <- student_workflow %>% fit(student_train)
+student_predictions <- predict(student_fit, student_test) %>%
+  bind_cols(predict(student_fit, student_test, type = "prob")) %>%
+  bind_cols(student_test)
+
+student_predictions %>%
+  metrics(truth = performance, estimate = .pred_class)
+```
+
+```{r multinom-plot, fig.width=6, fig.height=4}
+# Confusion matrix visualization
+student_predictions %>%
+  conf_mat(truth = performance, estimate = .pred_class) %>%
+  autoplot(type = "heatmap") +
+  labs(title = "Student Performance Classification") +
+  theme_minimal()
+```
+
+---
+
+## Objective 3: Linear Discriminant Analysis
+
+Classifying flowers into species categories.
+
+```{r lda-data}
+flower_data <- tibble(
+  petal_length = rnorm(300, 5, 1.5),
+  petal_width = rnorm(300, 2, 0.8),
+  sepal_length = rnorm(300, 6, 1.2),
+  species = factor(sample(c("Species_A", "Species_B", "Species_C"), 300, replace = TRUE))
+)
+
+flower_split <- initial_split(flower_data, prop = 0.75, strata = species)
+flower_train <- training(flower_split)
+flower_test <- testing(flower_split)
+```
+
+```{r lda-model}
+# LDA model
+flower_recipe <- recipe(species ~ ., data = flower_train) %>%
+  step_normalize(all_numeric_predictors())
+
+flower_model <- discrim_linear() %>%
+  set_engine("MASS")
+
+flower_workflow <- workflow() %>%
+  add_recipe(flower_recipe) %>%
+  add_model(flower_model)
+
+# Cross-validation
+flower_cv <- vfold_cv(flower_train, v = 5, strata = species)
+flower_cv_results <- flower_workflow %>%
+  fit_resamples(flower_cv)
+
+collect_metrics(flower_cv_results)
+
+flower_fit <- flower_workflow %>% fit(flower_train)
+flower_predictions <- predict(flower_fit, flower_test) %>%
+  bind_cols(flower_test)
+
+flower_predictions %>%
+  metrics(truth = species, estimate = .pred_class)
+```
+
+```{r lda-plot, fig.width=6, fig.height=4}
+flower_predictions %>%
+  count(species, .pred_class) %>%
+  ggplot(aes(x = species, y = n, fill = .pred_class)) +
+  geom_col(position = "dodge") +
+  labs(title = "Flower Species Classification Results",
+       x = "Actual Species",
+       y = "Count",
+       fill = "Predicted") +
+  theme_minimal()
+```
+
+---
+
+## Objective 4: Ridge Regression
+
+Predicting test scores with regularization to handle many predictors.
+
+```{r ridge-data}
+score_data <- tibble(
+  final_score = rnorm(150, 75, 12),
+  quiz1 = rnorm(150, 70, 15),
+  quiz2 = rnorm(150, 75, 12),
+  quiz3 = rnorm(150, 80, 10),
+  homework1 = rnorm(150, 85, 8),
+  homework2 = rnorm(150, 82, 9),
+  homework3 = rnorm(150, 88, 7),
+  participation = rnorm(150, 90, 5),
+  midterm = rnorm(150, 78, 13),
+  attendance = runif(150, 70, 100),
+  extra_credit = rnorm(150, 5, 2)
+)
+
+score_split <- initial_split(score_data, prop = 0.75)
+score_train <- training(score_split)
+score_test <- testing(score_split)
+```
+
+```{r ridge-model}
+# ridge regression model 
+score_recipe <- recipe(final_score ~ ., data = score_train) %>%
+  step_normalize(all_predictors())
+
+ridge_model <- linear_reg(penalty = tune(), mixture = 0) %>%
+  set_engine("glmnet")
+
+ridge_workflow <- workflow() %>%
+  add_recipe(score_recipe) %>%
+  add_model(ridge_model)
+
+penalty_grid <- grid_regular(penalty(range = c(-5, 2)), levels = 20)
+
+score_cv <- vfold_cv(score_train, v = 5)
+ridge_tuning <- ridge_workflow %>%
+  tune_grid(resamples = score_cv, grid = penalty_grid)
+
+best_penalty <- ridge_tuning %>% select_best(metric = "rmse")
+final_ridge_workflow <- ridge_workflow %>% finalize_workflow(best_penalty)
+
+ridge_fit <- final_ridge_workflow %>% fit(score_train)
+ridge_predictions <- predict(ridge_fit, score_test) %>%
+  bind_cols(score_test)
+
+ridge_predictions %>%
+  metrics(truth = final_score, estimate = .pred)
+```
+
+```{r ridge-plot, fig.width=6, fig.height=4}
+ridge_tuning %>%
+  collect_metrics() %>%
+  filter(.metric == "rmse") %>%
+  ggplot(aes(x = penalty, y = mean)) +
+  geom_line(color = "steelblue", size = 1) +
+  geom_point(color = "steelblue") +
+  scale_x_log10() +
+  labs(title = "Ridge Regression: Penalty vs RMSE",
+       x = "Penalty (log scale)",
+       y = "Cross-Validated RMSE") +
+  theme_minimal()
+```
+
+---
+
+## Objective 5: Polynomial Regression
+
+Modeling curved relationships in growth patterns.
+
+```{r poly-data}
+growth_data <- tibble(
+  time_weeks = runif(200, 0, 10),
+  growth = 10 + 5*time_weeks - 0.3*time_weeks^2 + rnorm(200, 0, 3)
+)
+
+growth_split <- initial_split(growth_data, prop = 0.75)
+growth_train <- training(growth_split)
+growth_test <- testing(growth_split)
+```
+
+```{r poly-model}
+growth_recipe <- recipe(growth ~ time_weeks, data = growth_train) %>%
+  step_poly(time_weeks, degree = 2)
+
+poly_model <- linear_reg() %>%
+  set_engine("lm")
+
+poly_workflow <- workflow() %>%
+  add_recipe(growth_recipe) %>%
+  add_model(poly_model)
+
+# Cross-validation
+growth_cv <- vfold_cv(growth_train, v = 5)
+poly_cv_results <- poly_workflow %>%
+  fit_resamples(growth_cv)
+
+collect_metrics(poly_cv_results)
+
+poly_fit <- poly_workflow %>% fit(growth_train)
+poly_predictions <- predict(poly_fit, growth_test) %>%
+  bind_cols(growth_test)
+
+poly_predictions %>%
+  metrics(truth = growth, estimate = .pred)
+```
+
+```{r poly-plot, fig.width=6, fig.height=4}
+poly_predictions %>%
+  ggplot(aes(x = time_weeks, y = growth)) +
+  geom_point(alpha = 0.6, color = "darkgreen") +
+  geom_line(aes(y = .pred), color = "red", size = 1) +
+  labs(title = "Polynomial Regression: Growth Over Time",
+       x = "Time (weeks)",
+       y = "Growth") +
+  theme_minimal()
+```
+
+---
+
+## Summary
+
+All five course objectives have been demonstrated:
+
+**Multiple Linear Regression**: House price prediction with mixed predictors
+**Multinomial Logistic Regression**: Student performance classification
+**Linear Discriminant Analysis**: Flower species classification
+**Ridge Regression**: Test score prediction with regularization
+**Polynomial Regression**: Nonlinear growth modeling
+
+
